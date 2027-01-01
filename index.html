@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A God Sim git tree</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: one narrow column. Summary line, branch list, then the graph:
+   fixed-height rows, lanes drawn per row on the left, commit text on the right. */
+:root {
+  --bg: #eef0f4;
+  --panel: #ffffff;
+  --ink: #141b2d;
+  --muted: #5b6478;
+  --line: #d5d9e2;
+  --accent: #8a5f00;
+  --l0: #9a6b00; --l1: #1f6fd0; --l2: #c2410c; --l3: #0f8a6a;
+  --l4: #8b3fc7; --l5: #c0266d; --l6: #4d7c0f; --l7: #0e7490;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --row: 46px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0e1424; --panel: #161e33; --ink: #e9e6da; --muted: #8e97ad;
+    --line: #27314d; --accent: #e2b64a;
+    --l0: #e2b64a; --l1: #6aa9ff; --l2: #ff8a5c; --l3: #4fd1a5;
+    --l4: #b993f5; --l5: #f472b6; --l6: #a3d65c; --l7: #5fd0e6;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e1424; --panel: #161e33; --ink: #e9e6da; --muted: #8e97ad;
+  --line: #27314d; --accent: #e2b64a;
+  --l0: #e2b64a; --l1: #6aa9ff; --l2: #ff8a5c; --l3: #4fd1a5;
+  --l4: #b993f5; --l5: #f472b6; --l6: #a3d65c; --l7: #5fd0e6;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body.empty main > section:not(#keyPanel) { display: none; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.45 var(--sans);
+}
+main { max-width: 720px; margin: 0 auto; padding: 20px 16px 120px; display: flex; flex-direction: column; gap: 20px; }
+h1 { font-size: 22px; font-weight: 600; margin: 0; text-wrap: balance; }
+h2 { font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); font-size: 13px; }
+.muted { color: var(--muted); }
+header { display: flex; flex-direction: column; gap: 6px; }
+.facts { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); }
+.fresh { display: flex; align-items: center; gap: 8px; }
+.fresh i { width: 8px; height: 8px; border-radius: 50%; background: var(--l3); flex: none; }
+.fresh.old i { background: var(--l2); }
+section { display: flex; flex-direction: column; gap: 10px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+
+/* branches */
+.branch {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: baseline;
+  width: 100%; padding: 10px 14px; border: 0; border-top: 1px solid var(--line);
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.branch:first-child { border-top: 0; }
+.branch .name { font-family: var(--mono); font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
+.branch .when { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.branch .state { grid-column: 1 / -1; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.pill { border: 1px solid var(--line); border-radius: 99px; padding: 0 8px; font-size: 12px; color: var(--muted); }
+.pill.main { border-color: var(--accent); color: var(--accent); }
+.ahead { color: var(--l3); }
+.behind { color: var(--l2); }
+.more {
+  width: 100%; padding: 11px 14px; border: 0; border-top: 1px solid var(--line);
+  background: none; color: var(--accent); font: inherit; font-weight: 500; cursor: pointer; text-align: left;
+}
+button:focus-visible, .commit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* graph */
+.scroll { overflow-x: auto; }
+.commit {
+  display: flex; align-items: stretch; height: var(--row); min-width: 100%; width: max-content;
+  cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto var(--row);
+}
+.commit svg { flex: none; display: block; }
+.commit .txt {
+  display: flex; align-items: center; gap: 8px; padding: 0 12px 0 4px;
+  width: var(--txt); min-width: 200px; border-bottom: 1px solid var(--line);
+}
+.commit .subj { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.commit .ago { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.commit.on .txt { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.tag {
+  flex: none; max-width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--mono); font-size: 11px; line-height: 18px; padding: 0 6px;
+  border: 1px solid currentColor; border-radius: 4px;
+}
+.c0 { color: var(--l0); stroke: var(--l0); } .c1 { color: var(--l1); stroke: var(--l1); }
+.c2 { color: var(--l2); stroke: var(--l2); } .c3 { color: var(--l3); stroke: var(--l3); }
+.c4 { color: var(--l4); stroke: var(--l4); } .c5 { color: var(--l5); stroke: var(--l5); }
+.c6 { color: var(--l6); stroke: var(--l6); } .c7 { color: var(--l7); stroke: var(--l7); }
+svg path { fill: none; stroke-width: 2; }
+svg circle { fill: currentColor; stroke: var(--panel); stroke-width: 1.5; }
+svg circle.merge { fill: var(--panel); stroke: currentColor; stroke-width: 2; }
+
+/* commit detail */
+#sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+  background: var(--panel); border-top: 2px solid var(--accent);
+  padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -8px 24px rgba(0,0,0,.18);
+}
+#sheet[hidden] { display: none; }
+#sheet .in { max-width: 688px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+#sheet .top { display: flex; gap: 12px; align-items: flex-start; }
+#sheet .s { flex: 1; font-weight: 500; overflow-wrap: anywhere; }
+#sheet .meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 13px; }
+#sheet button {
+  flex: none; border: 1px solid var(--line); background: none; color: var(--ink);
+  font: inherit; border-radius: 6px; padding: 4px 10px; cursor: pointer;
+}
+#sheet .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+#sheet .tag { max-width: 100%; }
+.error { padding: 14px; color: var(--l2); }
+.pad { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.pad ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.pad p { margin: 0; }
+#keyForm { display: flex; flex-wrap: wrap; gap: 8px; }
+#key { flex: 1; min-width: 180px; font: 14px var(--mono); padding: 9px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.btn { font: inherit; font-weight: 500; padding: 9px 14px; border-radius: 6px; border: 1px solid var(--line); background: none; color: var(--ink); cursor: pointer; }
+.btn.go { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.tools { display: flex; flex-wrap: wrap; gap: 8px; }
+#note { color: var(--l2); }
+#note:empty { display: none; }
+</style>
+</head>
+<body class="empty">
+<main>
+  <header>
+    <h1>A God Sim git tree</h1>
+    <div class="facts num" id="facts"></div>
+    <div class="fresh muted" id="fresh" hidden><i></i><span id="freshText"></span></div>
+    <div id="note" role="status"></div>
+  </header>
+
+  <section class="panel pad" id="keyPanel" hidden>
+    <p><strong>This phone needs a read-only key from GitHub.</strong> The key stays on this phone and is sent only to GitHub.</p>
+    <ol>
+      <li>On github.com open Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token.</li>
+      <li>Repository access: Only select repositories, then pick a-god-sim.</li>
+      <li>Permissions, Repository, Contents: Read-only. Generate the token and copy it.</li>
+      <li>Paste it below.</li>
+    </ol>
+    <form id="keyForm">
+      <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="GitHub key" placeholder="github_pat_…">
+      <button class="btn go" type="submit">Save key on this phone</button>
+    </form>
+  </section>
+
+  <section aria-labelledby="hb">
+    <h2 id="hb">Branches</h2>
+    <div class="panel" id="branches"></div>
+  </section>
+
+  <section aria-labelledby="hg">
+    <h2 id="hg">History, newest first</h2>
+    <div class="panel"><div class="scroll" id="graph"></div></div>
+  </section>
+
+  <div class="tools" id="tools" hidden>
+    <button class="btn" type="button" id="now">Refresh now</button>
+    <button class="btn" type="button" id="forget">Forget the key on this phone</button>
+  </div>
+</main>
+
+<div id="sheet" hidden>
+  <div class="in">
+    <div class="top"><div class="s" id="sSubj"></div><button type="button" id="sClose">Close</button></div>
+    <div class="tags" id="sTags"></div>
+    <div class="meta num"><span class="mono" id="sHash"></span><span id="sWhen"></span><span id="sKind"></span></div>
+  </div>
+</div>
+
+<script>
+const ROW = 46, STEP = 11, PAD = 8, COLORS = 8, FIRST_BRANCHES = 6;
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let data = null, showAll = false, selected = -1;
+
+function ago(t) {
+  const s = Math.max(0, Date.now() / 1000 - t);
+  if (s < 90) return 'just now';
+  if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return Math.round(s / 3600) + ' h ago';
+  if (s < 86400 * 60) return Math.round(s / 86400) + ' d ago';
+  return Math.round(s / 86400 / 30) + ' mo ago';
+}
+const full = t => new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+/* Give every commit a lane, and work out the lines each row draws.
+   lanes[j] holds the commit that lane j is waiting for next. */
+function layout(commits) {
+  const lanes = [], rows = [];
+  let width = 1;
+  for (let i = 0; i < commits.length; i++) {
+    const c = commits[i], top = [], bottom = [];
+    let col = lanes.indexOf(i);
+    if (col < 0) { col = lanes.indexOf(null); if (col < 0) col = lanes.length; lanes[col] = null; }
+    for (let j = 0; j < lanes.length; j++) {
+      if (lanes[j] === i) { top.push([j, col]); lanes[j] = null; }
+      else if (lanes[j] != null) top.push([j, j]), bottom.push([j, j, j]);
+    }
+    c.p.forEach((p, n) => {
+      let k = lanes.indexOf(p);
+      if (k < 0) {
+        k = n === 0 ? col : lanes.indexOf(null);
+        if (k < 0) k = lanes.length;
+        lanes[k] = p;
+      }
+      bottom.push([col, k, k === col ? col : k]);
+    });
+    while (lanes.length && lanes[lanes.length - 1] == null) lanes.pop();
+    width = Math.max(width, col + 1, lanes.length, ...top.map(e => e[0] + 1));
+    rows.push({ col, top, bottom });
+  }
+  return { rows, width };
+}
+
+const x = j => PAD + j * STEP + STEP / 2;
+function rowSvg(r, w, merge) {
+  const m = ROW / 2;
+  let d = '';
+  for (const [from, to] of r.top) {
+    d += from === to && from !== r.col
+      ? ''  /* straight lanes are drawn once, below, as full-height lines */
+      : `<path class="c${from % COLORS}" d="M${x(from)} 0${from === to ? `V${m}` : `C${x(from)} ${m * .9} ${x(to)} ${m * .3} ${x(to)} ${m}`}"/>`;
+  }
+  for (const [from, to, color] of r.bottom) {
+    if (from === to && from !== r.col) d += `<path class="c${color % COLORS}" d="M${x(from)} 0V${ROW}"/>`;
+    else if (from === to) d += `<path class="c${color % COLORS}" d="M${x(from)} ${m}V${ROW}"/>`;
+    else d += `<path class="c${color % COLORS}" d="M${x(from)} ${m}C${x(from)} ${m * 1.7} ${x(to)} ${m * 1.1} ${x(to)} ${ROW}"/>`;
+  }
+  d += `<circle class="c${r.col % COLORS}${merge ? ' merge' : ''}" cx="${x(r.col)}" cy="${m}" r="${merge ? 3.5 : 4}"/>`;
+  return `<svg width="${w}" height="${ROW}" viewBox="0 0 ${w} ${ROW}" aria-hidden="true">${d}</svg>`;
+}
+
+function branchRow(b) {
+  const isMain = b.n === data.main;
+  let state;
+  if (isMain) state = '<span class="pill main">main</span>';
+  else if (b.ahead === 0) state = '<span class="pill">all in main</span>';
+  else state = `<span class="ahead">${b.ahead} ahead</span>` + (b.behind ? `<span class="behind">${b.behind} behind main</span>` : '<span>up to date with main</span>');
+  return `<button type="button" class="branch" data-c="${b.c}">
+    <span class="name">${esc(b.n)}</span><span class="when num">${ago(b.t)}</span>
+    <span class="state num">${state}</span></button>`;
+}
+
+function renderBranches() {
+  const list = showAll ? data.branches : data.branches.slice(0, FIRST_BRANCHES);
+  const rest = data.branches.length - FIRST_BRANCHES;
+  $('branches').innerHTML = list.map(branchRow).join('') +
+    (rest > 0 ? `<button type="button" class="more" id="more">${showAll ? 'Show the newest ' + FIRST_BRANCHES + ' only' : 'Show ' + rest + ' more branches'}</button>` : '');
+}
+
+function render() {
+  const { commits, branches } = data;
+  const tips = new Map();
+  for (const b of branches) tips.set(b.c, (tips.get(b.c) || []).concat(b.n));
+  data.tips = tips;
+
+  $('facts').innerHTML = `<span>${commits.length.toLocaleString()} commits</span><span>${branches.length} branches</span>` +
+    `<span>${commits.filter(c => c.p.length > 1).length} merges</span>`;
+  renderBranches();
+
+  const { rows, width } = layout(commits);
+  const w = PAD * 2 + width * STEP;
+  const g = $('graph');
+  g.style.setProperty('--txt', `calc(100% - ${w}px)`);
+  g.innerHTML = commits.map((c, i) => {
+    const names = tips.get(i) || [];
+    const tag = names.length ? `<span class="tag c${rows[i].col % COLORS}">${esc(names[0])}${names.length > 1 ? ' +' + (names.length - 1) : ''}</span>` : '';
+    return `<div class="commit" id="c${i}" data-i="${i}" tabindex="0" role="button">${rowSvg(rows[i], w, c.p.length > 1)}` +
+      `<div class="txt">${tag}<span class="subj">${esc(c.s)}</span><span class="ago num">${ago(c.t)}</span></div></div>`;
+  }).join('');
+  tick();
+}
+
+function tick() {
+  if (!data) return;
+  const old = Date.now() / 1000 - data.generated > 1800;
+  $('fresh').hidden = false;
+  $('fresh').classList.toggle('old', old);
+  if (!busy) $('freshText').textContent = `Read from GitHub ${ago(data.generated)} (${full(data.generated)}). Checks every 10 minutes while open.`;
+}
+
+function select(i, scroll) {
+  const c = data.commits[i];
+  if (!c) return;
+  document.querySelector('.commit.on')?.classList.remove('on');
+  const el = $('c' + i);
+  el.classList.add('on');
+  if (scroll) el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  selected = i;
+  $('sSubj').textContent = c.s;
+  $('sHash').textContent = c.h;
+  $('sWhen').textContent = full(c.t);
+  $('sKind').textContent = c.p.length > 1 ? 'Merge of ' + c.p.length + ' lines' : c.p.length ? '' : 'First commit';
+  $('sTags').innerHTML = (data.tips.get(i) || []).map(n => `<span class="tag" style="color:var(--accent)">${esc(n)}</span>`).join('');
+  $('sheet').hidden = false;
+}
+
+$('branches').addEventListener('click', e => {
+  if (e.target.closest('#more')) { showAll = !showAll; renderBranches(); return; }
+  const b = e.target.closest('.branch');
+  if (b) select(+b.dataset.c, true);
+});
+$('graph').addEventListener('click', e => { const r = e.target.closest('.commit'); if (r) select(+r.dataset.i, false); });
+$('graph').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const r = e.target.closest('.commit'); if (r) { e.preventDefault(); select(+r.dataset.i, false); }
+});
+$('sClose').addEventListener('click', () => {
+  $('sheet').hidden = true;
+  document.querySelector('.commit.on')?.classList.remove('on');
+});
+
+/* Live data: this page asks GitHub itself, with a read-only key kept on this device. */
+const REPO = 'mirzzis/a-god-sim', MAIN = 'main', EVERY = 10 * 60000, MAX_CALLS = 200;
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+const known = new Map();   /* full hash -> { t, s, p: [full hashes] } */
+let heads = null, busy = false, calls = 0, lastSig = '';
+try { for (const [h, t, s, ...p] of JSON.parse(store.get('gt-commits') || '[]')) known.set(h, { t, s, p }); } catch {}
+try { heads = JSON.parse(store.get('gt-heads') || 'null'); } catch {}
+
+async function gh(path) {
+  calls++;
+  const res = await fetch('https://api.github.com/repos/' + REPO + path, {
+    cache: 'no-store',
+    headers: { Authorization: 'Bearer ' + store.get('gt-key'), Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+  });
+  if (!res.ok) { const e = new Error('GitHub answered ' + res.status); e.status = res.status; throw e; }
+  return res.json();
+}
+function take(list) {
+  let fresh = 0;
+  for (const c of list) {
+    if (known.has(c.sha)) continue;
+    fresh++;
+    known.set(c.sha, {
+      t: Math.round(Date.parse(c.commit.committer.date) / 1000),
+      s: c.commit.message.split('\n')[0],
+      p: c.parents.map(p => p.sha),
+    });
+  }
+  return fresh;
+}
+function busyText(t) { $('fresh').hidden = false; $('freshText').textContent = t; }
+
+/* Turn what is known into the page's data: newest first, children before parents. */
+function build(when) {
+  const seen = new Set(), stack = heads.map(b => b.h).filter(h => known.has(h));
+  while (stack.length) {
+    const h = stack.pop();
+    if (seen.has(h)) continue;
+    seen.add(h);
+    for (const p of known.get(h).p) if (known.has(p) && !seen.has(p)) stack.push(p);
+  }
+  const kids = new Map();
+  for (const h of seen) for (const p of known.get(h).p) if (seen.has(p)) kids.set(p, (kids.get(p) || 0) + 1);
+  const ready = [...seen].filter(h => !kids.get(h)), order = [], index = new Map();
+  while (ready.length) {
+    let best = 0;
+    for (let i = 1; i < ready.length; i++) if (known.get(ready[i]).t > known.get(ready[best]).t) best = i;
+    const h = ready.splice(best, 1)[0];
+    index.set(h, order.length); order.push(h);
+    for (const p of known.get(h).p) if (seen.has(p)) { kids.set(p, kids.get(p) - 1); if (!kids.get(p)) ready.push(p); }
+  }
+  const commits = order.map(h => {
+    const c = known.get(h);
+    return { h: h.slice(0, 8), t: c.t, s: c.s, p: c.p.filter(p => index.has(p)).map(p => index.get(p)) };
+  });
+  const reach = i => {
+    const got = new Uint8Array(commits.length), st = [i]; let n = 0;
+    while (st.length) { const j = st.pop(); if (got[j]) continue; got[j] = 1; n++; for (const p of commits[j].p) if (!got[p]) st.push(p); }
+    return { got, n };
+  };
+  const mainHead = heads.find(b => b.n === MAIN), main = mainHead && index.has(mainHead.h) ? reach(index.get(mainHead.h)) : null;
+  const branches = heads.filter(b => index.has(b.h)).map(b => {
+    const c = index.get(b.h), r = reach(c);
+    let both = 0;
+    if (main) for (let i = 0; i < r.got.length; i++) both += r.got[i] & main.got[i];
+    return { n: b.n, c, t: commits[c].t, ahead: main ? r.n - both : 0, behind: main ? main.n - both : 0 };
+  }).sort((a, b) => b.t - a.t);
+  data = { generated: when, main: MAIN, branches, commits };
+  document.body.classList.remove('empty');
+  $('sheet').hidden = true;
+  render();
+}
+
+async function refresh() {
+  if (busy) return;
+  if (!store.get('gt-key')) { $('keyPanel').hidden = false; $('tools').hidden = true; return; }
+  busy = true; calls = 0;
+  $('keyPanel').hidden = true; $('tools').hidden = false; $('note').textContent = '';
+  busyText(data ? 'Asking GitHub…' : 'Reading the whole history from GitHub. The first time takes about a minute…');
+  try {
+    const found = [];
+    for (let page = 1; ; page++) {
+      const list = await gh(`/branches?per_page=100&page=${page}`);
+      found.push(...list.map(b => ({ n: b.name, h: b.commit.sha })));
+      if (list.length < 100) break;
+    }
+    found.sort((a, b) => (b.n === MAIN) - (a.n === MAIN));
+    /* walk back from each new branch tip until a page holds nothing new */
+    for (const b of found) {
+      if (known.has(b.h)) continue;
+      for (let page = 1; calls < MAX_CALLS; page++) {
+        const list = await gh(`/commits?sha=${b.h}&per_page=100&page=${page}`);
+        const fresh = take(list);
+        busyText(`Reading history from GitHub… ${known.size.toLocaleString()} commits so far`);
+        if (!fresh || list.length < 100) break;
+      }
+    }
+    /* then mend any gap: a parent we were told of but have not read */
+    const gaps = () => { const g = new Set(); for (const c of known.values()) for (const p of c.p) if (!known.has(p)) g.add(p); return g; };
+    for (let g = gaps(); g.size && calls < MAX_CALLS; g = gaps()) take(await gh(`/commits?sha=${g.values().next().value}&per_page=100`));
+
+    heads = found;
+    const when = Math.round(Date.now() / 1000), sig = JSON.stringify(found);
+    store.set('gt-heads', sig); store.set('gt-when', String(when));
+    if (sig !== lastSig || !data) {
+      lastSig = sig;
+      const keep = new Set(), st = found.map(b => b.h);
+      while (st.length) { const h = st.pop(); if (keep.has(h) || !known.has(h)) continue; keep.add(h); st.push(...known.get(h).p); }
+      for (const h of [...known.keys()]) if (!keep.has(h)) known.delete(h);
+      store.set('gt-commits', JSON.stringify([...known].map(([h, c]) => [h, c.t, c.s, ...c.p])));
+      busy = false;
+      build(when);
+    } else { data.generated = when; }
+  } catch (err) {
+    if (err.status === 401) {
+      store.del('gt-key'); $('keyPanel').hidden = false; $('tools').hidden = true;
+      $('note').textContent = 'GitHub did not accept the key. It may be mistyped or expired. Make a new one and paste it in.';
+    } else if (err.status === 404) {
+      $('note').textContent = 'GitHub could not find the repository with this key. Check that the key covers a-god-sim with Contents: Read-only, then use "Forget the key" and paste a new one.';
+    } else if (err.status === 403 || err.status === 429) {
+      $('note').textContent = 'GitHub asked this page to slow down. It will try again in 10 minutes.';
+    } else {
+      $('note').textContent = 'Could not reach GitHub just now. Check the connection. The page will try again in 10 minutes.';
+    }
+  } finally { busy = false; tick(); if (!data) $('fresh').hidden = true; }
+}
+
+$('keyForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const k = $('key').value.trim();
+  if (!k) return;
+  store.set('gt-key', k); $('key').value = '';
+  refresh();
+});
+$('now').addEventListener('click', refresh);
+$('forget').addEventListener('click', () => { store.del('gt-key'); $('keyPanel').hidden = false; $('tools').hidden = true; });
+
+if (heads && known.size) { lastSig = JSON.stringify(heads); build(+store.get('gt-when') || 0); }
+refresh();
+setInterval(tick, 60000);
+setInterval(refresh, EVERY);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && data && Date.now() / 1000 - data.generated > EVERY / 1000) refresh();
+});
+</script>
+</body>
+</html>
